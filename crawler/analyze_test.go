@@ -111,7 +111,7 @@ func TestAnalyzeReturnsCanonicalJSONReport(t *testing.T) {
 		t.Fatalf("Analyze() error = %v", err)
 	}
 
-	expected := `{"root_url":"https://example.com","depth":1,"generated_at":"2024-06-01T12:34:56Z","pages":[{"url":"https://example.com","depth":0,"http_status":200,"status":"ok","error":"","seo":{"has_title":true,"title":"Example title","has_description":true,"description":"Example description","has_h1":true},"broken_links":[{"url":"https://example.com/missing","status_code":404,"error":"Not Found"}],"assets":[{"url":"https://example.com/static/logo.png","type":"image","status_code":200,"size_bytes":12345,"error":""}],"discovered_at":"2024-06-01T12:34:56Z"}]}`
+	expected := `{"root_url":"https://example.com","depth":1,"generated_at":"2024-06-01T12:34:56Z","pages":[{"url":"https://example.com","depth":0,"http_status":200,"status":"ok","seo":{"has_title":true,"title":"Example title","has_description":true,"description":"Example description","has_h1":true},"broken_links":[{"url":"https://example.com/missing","status_code":404,"error":"Not Found"}],"assets":[{"url":"https://example.com/static/logo.png","type":"image","status_code":200,"size_bytes":12345}],"discovered_at":"2024-06-01T12:34:56Z"}]}`
 	if string(data) != expected {
 		t.Fatalf("Analyze() JSON mismatch\nactual:   %s\nexpected: %s", data, expected)
 	}
@@ -765,13 +765,6 @@ func TestAnalyzeReportsAssetsAndUsesCache(t *testing.T) {
 
 	expectedRootAssets := []analyzeAssetReport{
 		{
-			URL:        styleURL,
-			Type:       "style",
-			StatusCode: http.StatusNotFound,
-			SizeBytes:  int64(len("missing css")),
-			Error:      "Not Found",
-		},
-		{
 			URL:        imageURL,
 			Type:       "image",
 			StatusCode: http.StatusOK,
@@ -784,6 +777,13 @@ func TestAnalyzeReportsAssetsAndUsesCache(t *testing.T) {
 			StatusCode: http.StatusOK,
 			SizeBytes:  int64(len("let x=1;")),
 			Error:      "",
+		},
+		{
+			URL:        styleURL,
+			Type:       "style",
+			StatusCode: http.StatusNotFound,
+			SizeBytes:  int64(len("missing css")),
+			Error:      "Not Found",
 		},
 	}
 	assertAssets(t, rootPage.Assets, expectedRootAssets)
@@ -1377,11 +1377,13 @@ func assertPage(t *testing.T, result analyzeReport, expected analyzePageReport) 
 	if expected.Error != "" && actual.Error != expected.Error {
 		t.Fatalf("Pages[0].Error = %q, want %q", actual.Error, expected.Error)
 	}
-	if actual.BrokenLinks == nil {
-		t.Fatal("Pages[0].BrokenLinks is nil")
-	}
-	if actual.Assets == nil {
-		t.Fatal("Pages[0].Assets is nil")
+	if actual.Status == "ok" {
+		if actual.BrokenLinks == nil {
+			t.Fatal("Pages[0].BrokenLinks is nil")
+		}
+		if actual.Assets == nil {
+			t.Fatal("Pages[0].Assets is nil")
+		}
 	}
 	if _, err := time.Parse(time.RFC3339, actual.DiscoveredAt); err != nil {
 		t.Fatalf("Pages[0].DiscoveredAt is not RFC3339: %q", actual.DiscoveredAt)

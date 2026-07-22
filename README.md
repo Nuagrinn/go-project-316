@@ -99,7 +99,7 @@ go run ./cmd/hexlet-go-crawler --retries 2 https://example.com
 
 ## Формат JSON-отчета
 
-Краулер выводит валидный JSON-отчет. Все ключи присутствуют всегда; если значения нет, используется пустая строка, `0`, `false` или пустой массив.
+Краулер выводит валидный JSON-отчет. У успешных страниц пустые списки выводятся как `[]`, а поле `error` появляется только там, где есть ошибка. Если страницу не удалось загрузить, `broken_links` и `assets` остаются `null`, потому что HTML этой страницы не анализировался.
 
 ```json
 {
@@ -112,7 +112,6 @@ go run ./cmd/hexlet-go-crawler --retries 2 https://example.com
       "depth": 0,
       "http_status": 200,
       "status": "ok",
-      "error": "",
       "seo": {
         "has_title": true,
         "title": "Example title",
@@ -132,8 +131,7 @@ go run ./cmd/hexlet-go-crawler --retries 2 https://example.com
           "url": "https://example.com/static/logo.png",
           "type": "image",
           "status_code": 200,
-          "size_bytes": 12345,
-          "error": ""
+          "size_bytes": 12345
         }
       ],
       "discovered_at": "2024-06-01T12:34:56Z"
@@ -155,7 +153,7 @@ go run ./cmd/hexlet-go-crawler --retries 2 https://example.com
 - `depth` — расстояние от стартового URL.
 - `http_status` — HTTP-статус ответа страницы, `0` при сетевой ошибке.
 - `status` — `ok` для успешных ответов и `error` для ошибок.
-- `error` — текст ошибки или пустая строка.
+- `error` — текст ошибки; у успешных страниц поле не выводится.
 - `seo` — базовые SEO-поля страницы.
 - `broken_links` — недоступные ссылки с итоговым статусом или ошибкой.
 - `assets` — найденные изображения, скрипты и стили.

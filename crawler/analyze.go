@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ type pageReport struct {
 	Depth        int           `json:"depth"`
 	HTTPStatus   int           `json:"http_status"`
 	Status       string        `json:"status"`
-	Error        string        `json:"error"`
+	Error        string        `json:"error,omitempty"`
 	SEO          seoReport     `json:"seo"`
 	BrokenLinks  []brokenLink  `json:"broken_links"`
 	Assets       []assetReport `json:"assets"`
@@ -78,7 +79,7 @@ type assetReport struct {
 	Type       string `json:"type"`
 	StatusCode int    `json:"status_code"`
 	SizeBytes  int64  `json:"size_bytes"`
-	Error      string `json:"error"`
+	Error      string `json:"error,omitempty"`
 }
 
 // Report describes the full crawler JSON report.
@@ -211,8 +212,6 @@ func analyzePage(
 	page := pageReport{
 		URL:          item.URL,
 		Depth:        item.Depth,
-		BrokenLinks:  make([]brokenLink, 0),
-		Assets:       make([]assetReport, 0),
 		DiscoveredAt: formatTime(now()),
 	}
 	crawlableLinks := make([]string, 0)
@@ -228,6 +227,9 @@ func analyzePage(
 	}
 
 	if page.Status == statusOK {
+		page.BrokenLinks = make([]brokenLink, 0)
+		page.Assets = make([]assetReport, 0)
+
 		root := parseHTML(fetchedPage.Body)
 		if root != nil {
 			page.SEO = extractSEO(root)
@@ -258,7 +260,7 @@ func normalizeRootURL(rawURL string) (string, error) {
 
 	parsedURL.Fragment = ""
 
-	return parsedURL.String(), nil
+	return canonicalHTTPURLString(parsedURL), nil
 }
 
 func fetchWithRetries(
@@ -403,10 +405,14 @@ func collectLinks(
 	links := extractHTTPLinks(pageURL, root)
 	brokenLinks := make([]brokenLink, 0)
 	crawlableLinks := make([]string, 0)
+	currentPageURL := canonicalPageURL(pageURL)
 
 	for _, linkURL := range links {
 		if ctx.Err() != nil {
 			break
+		}
+		if linkURL == currentPageURL {
+			continue
 		}
 
 		result, err := fetchWithRetries(ctx, limiter, client, linkURL, opts)
@@ -445,6 +451,8 @@ func collectLinks(
 		}
 	}
 
+	sort.Strings(crawlableLinks)
+
 	return brokenLinks, crawlableLinks
 }
 
@@ -458,6 +466,7 @@ func collectAssets(
 	opts Options,
 ) []assetReport {
 	assetReferences := extractAssets(pageURL, root)
+	sortAssetReferences(assetReferences)
 	assets := make([]assetReport, 0, len(assetReferences))
 
 	for _, reference := range assetReferences {
@@ -788,9 +797,54 @@ func absoluteHTTPURL(baseURL *url.URL, rawURL string) (string, bool) {
 		return "", false
 	}
 
-	absoluteURL.Fragment = ""
+	return canonicalHTTPURLString(absoluteURL), true
+}
 
-	return absoluteURL.String(), true
+func canonicalPageURL(rawURL string) string {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+
+	return canonicalHTTPURLString(parsedURL)
+}
+
+func canonicalHTTPURLString(parsedURL *url.URL) string {
+	canonicalURL := *parsedURL
+	canonicalURL.Fragment = ""
+	if canonicalURL.Path == "/" && canonicalURL.RawQuery == "" {
+		canonicalURL.Path = ""
+		canonicalURL.RawPath = ""
+	}
+
+	return canonicalURL.String()
+}
+
+func sortAssetReferences(references []assetReference) {
+	sort.SliceStable(references, func(leftIndex int, rightIndex int) bool {
+		left := references[leftIndex]
+		right := references[rightIndex]
+		leftPriority := assetTypePriority(left.Type)
+		rightPriority := assetTypePriority(right.Type)
+		if leftPriority != rightPriority {
+			return leftPriority < rightPriority
+		}
+
+		return left.URL < right.URL
+	})
+}
+
+func assetTypePriority(assetType string) int {
+	switch assetType {
+	case "image":
+		return 0
+	case "script":
+		return 1
+	case "style":
+		return 2
+	default:
+		return 3
+	}
 }
 
 func statusFromHTTPStatus(statusCode int) string {
