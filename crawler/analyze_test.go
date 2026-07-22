@@ -548,6 +548,7 @@ func TestAnalyzeReportsOnlyBrokenLinks(t *testing.T) {
 				<a href="/about.html">working link</a>
 				<a href="../assets/ghost.css">broken link</a>
 				<a href="HTTP://SIMPLE.TEST:80/assets/ghost.css#duplicate">same broken link</a>
+				<a href="../blog/../assets/ghost.css">same broken link with dot segments</a>
 				<a href="/api/search">server failure</a>
 				<a href="https://cdn.simple.test/app.js">network failure</a>
 				<a href="">empty link</a>

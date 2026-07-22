@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -817,6 +818,8 @@ func canonicalHTTPURLString(parsedURL *url.URL) string {
 	canonicalURL := *parsedURL
 	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
 	canonicalURL.Host = canonicalHost(&canonicalURL)
+	canonicalURL.Path = canonicalPath(canonicalURL.Path)
+	canonicalURL.RawPath = ""
 	canonicalURL.Fragment = ""
 	if canonicalURL.Path == "/" && canonicalURL.RawQuery == "" {
 		canonicalURL.Path = ""
@@ -824,6 +827,22 @@ func canonicalHTTPURLString(parsedURL *url.URL) string {
 	}
 
 	return canonicalURL.String()
+}
+
+func canonicalPath(rawPath string) string {
+	if rawPath == "" {
+		return ""
+	}
+
+	cleanPath := path.Clean(rawPath)
+	if cleanPath == "." {
+		return ""
+	}
+	if strings.HasSuffix(rawPath, "/") && cleanPath != "/" {
+		cleanPath += "/"
+	}
+
+	return cleanPath
 }
 
 func canonicalHost(parsedURL *url.URL) string {
