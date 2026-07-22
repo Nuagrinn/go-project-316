@@ -8,6 +8,7 @@ import (
 	"fmt"
 	stdhtml "html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -788,6 +789,9 @@ func absoluteHTTPURL(baseURL *url.URL, rawURL string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	if parsedURL.Scheme == "" && looksLikeInvalidScheme(rawURL) {
+		return "", false
+	}
 
 	absoluteURL := baseURL.ResolveReference(parsedURL)
 	if absoluteURL.Scheme != "http" && absoluteURL.Scheme != "https" {
@@ -811,6 +815,8 @@ func canonicalPageURL(rawURL string) string {
 
 func canonicalHTTPURLString(parsedURL *url.URL) string {
 	canonicalURL := *parsedURL
+	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
+	canonicalURL.Host = canonicalHost(&canonicalURL)
 	canonicalURL.Fragment = ""
 	if canonicalURL.Path == "/" && canonicalURL.RawQuery == "" {
 		canonicalURL.Path = ""
@@ -818,6 +824,40 @@ func canonicalHTTPURLString(parsedURL *url.URL) string {
 	}
 
 	return canonicalURL.String()
+}
+
+func canonicalHost(parsedURL *url.URL) string {
+	host := strings.ToLower(parsedURL.Hostname())
+	if host == "" {
+		return ""
+	}
+
+	port := parsedURL.Port()
+	if port == "" || isDefaultPort(parsedURL.Scheme, port) {
+		if strings.Contains(host, ":") {
+			return "[" + host + "]"
+		}
+
+		return host
+	}
+
+	return net.JoinHostPort(host, port)
+}
+
+func isDefaultPort(scheme string, port string) bool {
+	return (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+}
+
+func looksLikeInvalidScheme(rawURL string) bool {
+	colonIndex := strings.IndexByte(rawURL, ':')
+	if colonIndex < 0 {
+		return false
+	}
+	if colonIndex == 0 {
+		return true
+	}
+
+	return !strings.ContainsAny(rawURL[:colonIndex], "/?#")
 }
 
 func sortAssetReferences(references []assetReference) {
