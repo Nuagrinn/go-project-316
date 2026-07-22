@@ -407,15 +407,21 @@ func collectLinks(
 	links := extractHTTPLinks(pageURL, root)
 	brokenLinks := make([]brokenLink, 0)
 	crawlableLinks := make([]string, 0)
-	currentPageURL := canonicalPageURL(pageURL)
+	currentPageURL := canonicalLinkIdentity(pageURL)
+	checkedLinks := make(map[string]struct{})
 
 	for _, linkURL := range links {
 		if ctx.Err() != nil {
 			break
 		}
-		if linkURL == currentPageURL {
+		linkIdentity := canonicalLinkIdentity(linkURL)
+		if linkIdentity == currentPageURL {
 			continue
 		}
+		if _, seen := checkedLinks[linkIdentity]; seen {
+			continue
+		}
+		checkedLinks[linkIdentity] = struct{}{}
 
 		result, err := fetchWithRetries(ctx, limiter, client, linkURL, opts)
 		if err != nil {
@@ -814,6 +820,25 @@ func canonicalPageURL(rawURL string) string {
 	return canonicalHTTPURLString(parsedURL)
 }
 
+func canonicalLinkIdentity(rawURL string) string {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+
+	canonicalURL := *parsedURL
+	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
+	canonicalURL.Host = canonicalHost(&canonicalURL)
+	canonicalURL.Path = canonicalIdentityPath(canonicalURL.Path)
+	canonicalURL.RawPath = ""
+	canonicalURL.Fragment = ""
+	if canonicalURL.Path == "/" && canonicalURL.RawQuery == "" {
+		canonicalURL.Path = ""
+	}
+
+	return canonicalURL.String()
+}
+
 func canonicalHTTPURLString(parsedURL *url.URL) string {
 	canonicalURL := *parsedURL
 	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
@@ -840,6 +865,25 @@ func canonicalPath(rawPath string) string {
 	}
 	if strings.HasSuffix(rawPath, "/") && cleanPath != "/" {
 		cleanPath += "/"
+	}
+
+	return cleanPath
+}
+
+func canonicalIdentityPath(rawPath string) string {
+	cleanPath := canonicalPath(rawPath)
+	lowerPath := strings.ToLower(cleanPath)
+	for _, indexName := range []string{"/index.html", "/index.htm"} {
+		if !strings.HasSuffix(lowerPath, indexName) {
+			continue
+		}
+
+		parentPath := path.Dir(cleanPath)
+		if parentPath == "/" || parentPath == "." {
+			return "/"
+		}
+
+		return parentPath + "/"
 	}
 
 	return cleanPath

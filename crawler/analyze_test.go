@@ -546,6 +546,7 @@ func TestAnalyzeReportsOnlyBrokenLinks(t *testing.T) {
 		<html>
 			<body>
 				<a href="/about.html">working link</a>
+				<a href="./">current directory index</a>
 				<a href="../assets/ghost.css">broken link</a>
 				<a href="HTTP://SIMPLE.TEST:80/assets/ghost.css#duplicate">same broken link</a>
 				<a href="../blog/../assets/ghost.css">same broken link with dot segments</a>
