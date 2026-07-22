@@ -81,6 +81,21 @@ type assetReport struct {
 	Error      string `json:"error"`
 }
 
+// Report describes the full crawler JSON report.
+type Report = report
+
+// PageReport describes one crawled page in the JSON report.
+type PageReport = pageReport
+
+// SEOReport describes extracted SEO metadata for a page.
+type SEOReport = seoReport
+
+// BrokenLink describes an unavailable link found on a page.
+type BrokenLink = brokenLink
+
+// AssetReport describes a static asset found on a page.
+type AssetReport = assetReport
+
 type assetReference struct {
 	URL  string
 	Type string
