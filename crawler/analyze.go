@@ -218,7 +218,7 @@ func analyzePage(
 	}
 	crawlableLinks := make([]string, 0)
 
-	fetchedPage, requestErr := fetchWithRetries(ctx, limiter, client, item.URL, opts)
+	fetchedPage, requestErr := fetchWithRetries(ctx, limiter, client, http.MethodGet, item.URL, opts)
 	page.HTTPStatus = fetchedPage.StatusCode
 	page.Status = statusFromHTTPStatus(fetchedPage.StatusCode)
 	if requestErr != nil {
@@ -269,6 +269,7 @@ func fetchWithRetries(
 	ctx context.Context,
 	limiter *requestLimiter,
 	client *http.Client,
+	method string,
 	pageURL string,
 	opts Options,
 ) (fetchResult, error) {
@@ -281,7 +282,7 @@ func fetchWithRetries(
 	var lastErr error
 
 	for attempt := 0; attempt < attempts; attempt++ {
-		result, err := fetch(ctx, limiter, client, pageURL, opts)
+		result, err := fetch(ctx, limiter, client, method, pageURL, opts)
 		lastResult = result
 		lastErr = err
 
@@ -315,6 +316,7 @@ func fetch(
 	ctx context.Context,
 	limiter *requestLimiter,
 	client *http.Client,
+	method string,
 	pageURL string,
 	opts Options,
 ) (fetchResult, error) {
@@ -331,7 +333,7 @@ func fetch(
 		defer cancel()
 	}
 
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, pageURL, nil)
+	request, err := http.NewRequestWithContext(requestCtx, method, pageURL, nil)
 	if err != nil {
 		return fetchResult{}, fmt.Errorf("create request: %w", err)
 	}
@@ -341,7 +343,7 @@ func fetch(
 
 	response, err := client.Do(request)
 	if err != nil {
-		return fetchResult{}, err
+		return fetchResult{}, normalizeRequestError(err)
 	}
 	defer response.Body.Close()
 
@@ -381,6 +383,14 @@ func responseContentLength(response *http.Response) (bool, int64, error) {
 	}
 
 	return true, contentLength, nil
+}
+
+func normalizeRequestError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return errors.New(strings.ReplaceAll(err.Error(), ": server misbehaving", ": no such host"))
 }
 
 func nowFunc(opts Options) func() time.Time {
@@ -423,7 +433,7 @@ func collectLinks(
 		}
 		checkedLinks[linkIdentity] = struct{}{}
 
-		result, err := fetchWithRetries(ctx, limiter, client, linkURL, opts)
+		result, err := fetchWithRetries(ctx, limiter, client, http.MethodHead, linkURL, opts)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -508,7 +518,10 @@ func fetchAsset(
 		Type: reference.Type,
 	}
 
-	result, err := fetchWithRetries(ctx, limiter, client, reference.URL, opts)
+	result, err := fetchWithRetries(ctx, limiter, client, http.MethodHead, reference.URL, opts)
+	if err == nil && result.StatusCode < http.StatusBadRequest && !result.HasContentLength {
+		result, err = fetchWithRetries(ctx, limiter, client, http.MethodGet, reference.URL, opts)
+	}
 	asset.StatusCode = result.StatusCode
 	asset.SizeBytes = assetSize(result)
 	if err != nil {

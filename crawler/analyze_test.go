@@ -729,6 +729,7 @@ func TestAnalyzeReportsAssetsAndUsesCache(t *testing.T) {
 	client := &http.Client{
 		Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			requests[request.URL.String()]++
+			requests[request.Method+" "+request.URL.String()]++
 
 			switch request.URL.String() {
 			case rootURL:
@@ -803,14 +804,17 @@ func TestAnalyzeReportsAssetsAndUsesCache(t *testing.T) {
 	}
 	assertAssets(t, childPage.Assets, expectedChildAssets)
 
-	if requests[imageURL] != 1 {
-		t.Fatalf("image asset requested %d times, want 1", requests[imageURL])
+	if requests[http.MethodHead+" "+imageURL] != 1 {
+		t.Fatalf("image asset HEAD requested %d times, want 1", requests[http.MethodHead+" "+imageURL])
 	}
-	if requests[scriptURL] != 1 {
-		t.Fatalf("script asset requested %d times, want 1", requests[scriptURL])
+	if requests[http.MethodHead+" "+scriptURL] != 1 {
+		t.Fatalf("script asset HEAD requested %d times, want 1", requests[http.MethodHead+" "+scriptURL])
 	}
-	if requests[styleURL] != 1 {
-		t.Fatalf("style asset requested %d times, want 1", requests[styleURL])
+	if requests[http.MethodGet+" "+scriptURL] != 1 {
+		t.Fatalf("script asset GET requested %d times, want 1", requests[http.MethodGet+" "+scriptURL])
+	}
+	if requests[http.MethodHead+" "+styleURL] != 1 {
+		t.Fatalf("style asset HEAD requested %d times, want 1", requests[http.MethodHead+" "+styleURL])
 	}
 }
 
