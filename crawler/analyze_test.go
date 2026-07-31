@@ -340,6 +340,55 @@ func TestAnalyzeRetriesTemporaryFailureUntilSuccess(t *testing.T) {
 	assertRequestIntervals(t, requestTimes, 5*time.Millisecond)
 }
 
+func TestAnalyzeRetriesUseIncreasingBackoff(t *testing.T) {
+	const pageURL = "https://example.com"
+	const pageHTML = `<html><body><h1>OK</h1></body></html>`
+
+	requestTimes := make([]time.Time, 0)
+	statuses := []int{
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusOK,
+	}
+	client := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			requestTimes = append(requestTimes, time.Now())
+			status := statuses[len(requestTimes)-1]
+			if status == http.StatusOK {
+				return responseWithBody(status, pageHTML), nil
+			}
+
+			return responseWithStatus(status), nil
+		}),
+	}
+
+	data, err := crawler.Analyze(context.Background(), crawler.Options{
+		URL:        pageURL,
+		Depth:      1,
+		Retries:    2,
+		HTTPClient: client,
+	})
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+
+	result := decodeReport(t, data)
+	assertPage(t, result, analyzePageReport{
+		URL:        pageURL,
+		Depth:      0,
+		HTTPStatus: http.StatusOK,
+		Status:     "ok",
+	})
+	if len(requestTimes) != 3 {
+		t.Fatalf("len(requestTimes) = %d, want 3", len(requestTimes))
+	}
+
+	secondInterval := requestTimes[2].Sub(requestTimes[1])
+	if secondInterval < 15*time.Millisecond {
+		t.Fatalf("second retry interval = %s, want increasing backoff", secondInterval)
+	}
+}
+
 func TestAnalyzeRetriesTooManyRequestsUntilSuccess(t *testing.T) {
 	t.Parallel()
 
@@ -997,6 +1046,160 @@ func TestAnalyzeCrawlsInternalPagesOnceAndSkipsExternalPages(t *testing.T) {
 	}
 	if seenPages[externalURL] != 0 {
 		t.Fatalf("external page %q appears in pages", externalURL)
+	}
+}
+
+func TestAnalyzeUsesWorkerPoolForPagesAtSameDepth(t *testing.T) {
+	const rootURL = "http://workers.test"
+	const firstURL = "http://workers.test/first.html"
+	const secondURL = "http://workers.test/second.html"
+	const rootHTML = `
+		<html>
+			<body>
+				<a href="/first.html">first</a>
+				<a href="/second.html">second</a>
+			</body>
+		</html>`
+
+	bothStarted := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	inFlight := 0
+	bothStartedClosed := false
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			switch request.URL.String() {
+			case rootURL:
+				return responseWithBody(http.StatusOK, rootHTML), nil
+			case firstURL, secondURL:
+				if request.Method == http.MethodHead {
+					return responseWithStatus(http.StatusOK), nil
+				}
+
+				mu.Lock()
+				inFlight++
+				if inFlight == 2 && !bothStartedClosed {
+					close(bothStarted)
+					bothStartedClosed = true
+				}
+				mu.Unlock()
+
+				select {
+				case <-release:
+				case <-request.Context().Done():
+					return nil, request.Context().Err()
+				}
+
+				return responseWithBody(http.StatusOK, `<html><body><h1>child</h1></body></html>`), nil
+			default:
+				t.Fatalf("unexpected request to %q", request.URL.String())
+
+				return nil, nil
+			}
+		}),
+	}
+
+	done := make(chan error, 1)
+	var data []byte
+	go func() {
+		var err error
+		data, err = crawler.Analyze(context.Background(), crawler.Options{
+			URL:         rootURL,
+			Depth:       2,
+			Concurrency: 2,
+			HTTPClient:  client,
+		})
+		done <- err
+	}()
+
+	select {
+	case <-bothStarted:
+		close(release)
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		t.Fatal("child pages were not requested concurrently")
+	}
+
+	if err := <-done; err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+
+	result := decodeReport(t, data)
+	if len(result.Pages) != 3 {
+		t.Fatalf("len(Pages) = %d, want 3", len(result.Pages))
+	}
+}
+
+func TestAnalyzeCachesLinkChecksAcrossPages(t *testing.T) {
+	const rootURL = "http://cache.test"
+	const firstURL = "http://cache.test/first.html"
+	const secondURL = "http://cache.test/second.html"
+	const externalURL = "https://external.test/missing"
+	const rootHTML = `
+		<html>
+			<body>
+				<a href="/first.html">first</a>
+				<a href="/second.html">second</a>
+			</body>
+		</html>`
+	const childHTML = `<html><body><a href="https://external.test/missing">missing</a></body></html>`
+
+	var mu sync.Mutex
+	externalRequests := 0
+	client := &http.Client{
+		Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			switch request.URL.String() {
+			case rootURL:
+				return responseWithBody(http.StatusOK, rootHTML), nil
+			case firstURL, secondURL:
+				if request.Method == http.MethodHead {
+					return responseWithStatus(http.StatusOK), nil
+				}
+
+				return responseWithBody(http.StatusOK, childHTML), nil
+			case externalURL:
+				mu.Lock()
+				externalRequests++
+				mu.Unlock()
+
+				time.Sleep(20 * time.Millisecond)
+
+				return responseWithStatus(http.StatusNotFound), nil
+			default:
+				t.Fatalf("unexpected request to %q", request.URL.String())
+
+				return nil, nil
+			}
+		}),
+	}
+
+	data, err := crawler.Analyze(context.Background(), crawler.Options{
+		URL:         rootURL,
+		Depth:       2,
+		Concurrency: 2,
+		HTTPClient:  client,
+	})
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+
+	result := decodeReport(t, data)
+	pages := pagesByURL(result.Pages)
+	for _, pageURL := range []string{firstURL, secondURL} {
+		page := pages[pageURL]
+		if len(page.BrokenLinks) != 1 {
+			t.Fatalf("page %q broken links = %d, want 1", pageURL, len(page.BrokenLinks))
+		}
+		if page.BrokenLinks[0].URL != externalURL {
+			t.Fatalf("page %q broken link = %q, want %q", pageURL, page.BrokenLinks[0].URL, externalURL)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if externalRequests != 1 {
+		t.Fatalf("external link requested %d times, want 1", externalRequests)
 	}
 }
 
