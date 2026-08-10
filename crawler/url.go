@@ -3,11 +3,12 @@ package crawler
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
+
+	"code/internal/urlutil"
 )
 
 func normalizeRootURL(rawURL string) (string, error) {
@@ -29,7 +30,7 @@ func normalizeRootURL(rawURL string) (string, error) {
 
 	parsedURL.Fragment = ""
 
-	return canonicalHTTPURLString(parsedURL), nil
+	return urlutil.CanonicalHTTPURLString(parsedURL), nil
 }
 
 func isInternalURL(rawURL string, rootHost string) bool {
@@ -49,7 +50,7 @@ func canonicalLinkIdentity(rawURL string) string {
 
 	canonicalURL := *parsedURL
 	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
-	canonicalURL.Host = canonicalHost(&canonicalURL)
+	canonicalURL.Host = urlutil.CanonicalHost(&canonicalURL)
 	canonicalURL.Path = canonicalIdentityPath(canonicalURL.Path)
 	canonicalURL.RawPath = ""
 	canonicalURL.Fragment = ""
@@ -60,39 +61,8 @@ func canonicalLinkIdentity(rawURL string) string {
 	return canonicalURL.String()
 }
 
-func canonicalHTTPURLString(parsedURL *url.URL) string {
-	canonicalURL := *parsedURL
-	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
-	canonicalURL.Host = canonicalHost(&canonicalURL)
-	canonicalURL.Path = canonicalPath(canonicalURL.Path)
-	canonicalURL.RawPath = ""
-	canonicalURL.Fragment = ""
-	if canonicalURL.Path == "/" && canonicalURL.RawQuery == "" {
-		canonicalURL.Path = ""
-		canonicalURL.RawPath = ""
-	}
-
-	return canonicalURL.String()
-}
-
-func canonicalPath(rawPath string) string {
-	if rawPath == "" {
-		return ""
-	}
-
-	cleanPath := path.Clean(rawPath)
-	if cleanPath == "." {
-		return ""
-	}
-	if strings.HasSuffix(rawPath, "/") && cleanPath != "/" {
-		cleanPath += "/"
-	}
-
-	return cleanPath
-}
-
 func canonicalIdentityPath(rawPath string) string {
-	cleanPath := canonicalPath(rawPath)
+	cleanPath := urlutil.CanonicalPath(rawPath)
 	lowerPath := strings.ToLower(cleanPath)
 	for _, indexName := range []string{"/index.html", "/index.htm"} {
 		if !strings.HasSuffix(lowerPath, indexName) {
@@ -108,28 +78,6 @@ func canonicalIdentityPath(rawPath string) string {
 	}
 
 	return cleanPath
-}
-
-func canonicalHost(parsedURL *url.URL) string {
-	host := strings.ToLower(parsedURL.Hostname())
-	if host == "" {
-		return ""
-	}
-
-	port := parsedURL.Port()
-	if port == "" || isDefaultPort(parsedURL.Scheme, port) {
-		if strings.Contains(host, ":") {
-			return "[" + host + "]"
-		}
-
-		return host
-	}
-
-	return net.JoinHostPort(host, port)
-}
-
-func isDefaultPort(scheme string, port string) bool {
-	return (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
 }
 
 func statusFromHTTPStatus(statusCode int) string {

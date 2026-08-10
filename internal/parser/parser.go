@@ -3,12 +3,11 @@ package parser
 import (
 	"bytes"
 	stdhtml "html"
-	"net"
 	"net/url"
-	"path"
 	"sort"
 	"strings"
 
+	"code/internal/urlutil"
 	nethtml "golang.org/x/net/html"
 )
 
@@ -243,60 +242,7 @@ func absoluteHTTPURL(baseURL *url.URL, rawURL string) (string, bool) {
 		return "", false
 	}
 
-	return canonicalHTTPURLString(absoluteURL), true
-}
-
-func canonicalHTTPURLString(parsedURL *url.URL) string {
-	canonicalURL := *parsedURL
-	canonicalURL.Scheme = strings.ToLower(canonicalURL.Scheme)
-	canonicalURL.Host = canonicalHost(&canonicalURL)
-	canonicalURL.Path = canonicalPath(canonicalURL.Path)
-	canonicalURL.RawPath = ""
-	canonicalURL.Fragment = ""
-	if canonicalURL.Path == "/" && canonicalURL.RawQuery == "" {
-		canonicalURL.Path = ""
-		canonicalURL.RawPath = ""
-	}
-
-	return canonicalURL.String()
-}
-
-func canonicalPath(rawPath string) string {
-	if rawPath == "" {
-		return ""
-	}
-
-	cleanPath := path.Clean(rawPath)
-	if cleanPath == "." {
-		return ""
-	}
-	if strings.HasSuffix(rawPath, "/") && cleanPath != "/" {
-		cleanPath += "/"
-	}
-
-	return cleanPath
-}
-
-func canonicalHost(parsedURL *url.URL) string {
-	host := strings.ToLower(parsedURL.Hostname())
-	if host == "" {
-		return ""
-	}
-
-	port := parsedURL.Port()
-	if port == "" || isDefaultPort(parsedURL.Scheme, port) {
-		if strings.Contains(host, ":") {
-			return "[" + host + "]"
-		}
-
-		return host
-	}
-
-	return net.JoinHostPort(host, port)
-}
-
-func isDefaultPort(scheme string, port string) bool {
-	return (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+	return urlutil.CanonicalHTTPURLString(absoluteURL), true
 }
 
 func looksLikeInvalidScheme(rawURL string) bool {
